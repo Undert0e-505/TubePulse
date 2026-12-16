@@ -77,6 +77,7 @@ const DURABLE_BACKLOG_GRACE_MS = 60_000;
 // fail-closed feed barrier, while transient YouTube propagation still has time
 // to converge normally.
 const VIDEO_UNAVAILABLE_CONFIRMATION_MS = 4 * 60 * 1000;
+const PREWARN_EXPIRY_GRACE_MS = 15 * 60 * 1000;
 const INVALID_TOKEN_BUCKET_MS = 5 * 60 * 1000;
 const INVALID_TOKEN_HISTORY_RETENTION_MS = 48 * 60 * 60 * 1000;
 const INVALID_TOKEN_LIFECYCLE_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -96,6 +97,11 @@ function expirePendingTransientRecords(state, now, reason = 'transient-nag-expir
     expired++;
   }
   return expired;
+}
+
+function prewarnScheduledAt(intent) {
+  const scheduledFor = Number(intent?.payload?.data?.scheduledFor);
+  return Number.isFinite(scheduledFor) && scheduledFor > 0 ? scheduledFor : null;
 }
 
 function ensureDeliveryMetrics(state) {
@@ -299,7 +305,7 @@ export class DurableNotificationIntentStore {
 
   async pendingVideoIds() {
     return [...new Set((await this.pending())
-      .filter(({ intent }) => intent?.kind === 'video')
+      .filter(({ intent }) => ['video', 'prewarn'].includes(intent?.kind))
       .flatMap(({ intent }) => intent.contentIds || [])
       .map(String)
       .filter(Boolean))].sort();
@@ -316,7 +322,7 @@ export class DurableNotificationIntentStore {
     let resolved = 0;
     let changed = false;
     for (const record of Object.values(state.records || {})) {
-      if (record.status !== 'pending' || record.intent?.kind !== 'video') continue;
+      if (record.status !== 'pending' || !['video', 'prewarn'].includes(record.intent?.kind)) continue;
       const contentIds = (record.intent.contentIds || []).map(String).filter(Boolean);
       if (contentIds.length === 0 || !contentIds.every((videoId) => checked.has(videoId))) continue;
       observed++;
@@ -468,6 +474,27 @@ export class DurableNotificationIntentStore {
     return expired;
   }
 
+  async expirePendingPrewarns(reason = 'prewarn-expired') {
+    const state = await this.stateFile.read();
+    state.records ||= {};
+    const now = this.now();
+    const ids = [];
+    for (const record of Object.values(state.records)) {
+      if (record.status !== 'pending' || record.intent?.kind !== 'prewarn') continue;
+      const scheduledAt = prewarnScheduledAt(record.intent);
+      if (scheduledAt === null || now < scheduledAt + PREWARN_EXPIRY_GRACE_MS) continue;
+      record.status = 'resolved';
+      record.delivery = 'suppressed';
+      record.suppressionReason = String(reason || 'prewarn-expired').slice(0, 80);
+      record.completedAt = now;
+      record.updatedAt = now;
+      record.callbackApplied = true;
+      ids.push(record.id);
+    }
+    if (ids.length > 0) await this.stateFile.write(state);
+    return { expired: ids.length, ids };
+  }
+
   async suppress(intents, reason) {
     const staged = await this.stage(intents.filter((intent) => !isTransientIntent(intent)));
     for (const { id } of staged) {
@@ -538,6 +565,11 @@ function uniqueIntents(intents) {
 
 function channelIntentState(channel, intent) {
   if (!channel || channel.channelId !== intent.channelId) return 'missing';
+  // Scheduled livestreams can legitimately fall outside the installation's
+  // configured per-channel feed limit before their warning is due. The
+  // channel's presence proves that the subscription is publicly visible;
+  // source availability is confirmed independently through videos.list.
+  if (intent.kind === 'prewarn') return 'visible';
   const videos = new Map((channel.videos || []).map((video) => [video.videoId, video]));
   const posts = new Map((channel.posts || []).map((post) => [`post:${post.activityId}`, post]));
   const entries = (intent.contentIds || []).map((contentId) => (
@@ -764,7 +796,7 @@ export class ProductionNotificationCoordinator {
       };
     }
 
-    const staged = await this.intentStore.stage(queued);
+    let staged = await this.intentStore.stage(queued);
     const stagedIds = new Set(staged.map(({ id }) => id));
     // Nags deliberately bypass durable storage. They still travel through the
     // same authority-route and public-feed visibility barrier in this cycle.
@@ -774,6 +806,12 @@ export class ProductionNotificationCoordinator {
         staged.push({ id, intent, record: { status: 'pending' }, transient: true });
       }
     }
+    const prewarnExpiry = typeof this.intentStore.expirePendingPrewarns === 'function'
+      ? await this.intentStore.expirePendingPrewarns()
+      : { expired: 0, ids: [] };
+    const expiredPrewarnIds = new Set(prewarnExpiry.ids || []);
+    staged = staged.filter(({ id }) => !expiredPrewarnIds.has(id));
+    const prewarnExpired = Math.max(0, Number(prewarnExpiry.expired) || 0);
     let recovered = 0;
     let callbackFailures = 0;
     const callbackAcks = [];
@@ -782,7 +820,7 @@ export class ProductionNotificationCoordinator {
       for (const id of [...new Set(callbackAcks)]) {
         try { await this.intentStore.callbackApplied(id); } catch { callbackFailures++; }
       }
-      return { ...result, callbackFailures };
+      return { ...result, prewarnExpired, callbackFailures };
     };
     const pending = [];
     for (const entry of staged) {
@@ -809,7 +847,10 @@ export class ProductionNotificationCoordinator {
     if (pending.length === 0) {
       return await finalizeCallbacks({
         queued: queued.length, deduplicated, recovered, sent: 0, failed: 0,
-        suppressed: recovered, transientExpired, barrier: 'already-claimed', callbackFailures,
+        suppressed: recovered + prewarnExpired, transientExpired,
+        barrier: prewarnExpired > 0 ? 'passed' : 'already-claimed',
+        ...(prewarnExpired > 0 ? { reason: 'prewarn-expired' } : {}),
+        callbackFailures,
       });
     }
 

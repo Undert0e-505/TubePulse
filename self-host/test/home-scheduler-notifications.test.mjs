@@ -118,6 +118,73 @@ test('a durable video intent is suppressed only after two separated unavailable-
   assert.equal(record.callbackApplied, true);
 });
 
+test('a pending prewarn uses the same confirmed source-unavailable suppression policy', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tubepulse-prewarn-source-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-16T10:25:00Z');
+  const store = new DurableNotificationIntentStore(directory, { now: () => now });
+  const [staged] = await store.stage([intent({
+    kind: 'prewarn',
+    contentIds: ['video-live'],
+    requireUnwatched: false,
+    dedupeVersion: 'prewarn:30',
+    payload: {
+      title: 'Upcoming',
+      data: { type: 'prewarn', prewarnMinutes: '30', scheduledFor: String(Date.parse('2026-12-16T11:00:00Z')) },
+      tag: 'prewarn-video-live',
+    },
+  })]);
+
+  assert.deepEqual(await store.pendingVideoIds(), ['video-live']);
+  assert.deepEqual(await store.observeVideoAvailability(['video-live'], []), { observed: 1, resolved: 0 });
+  now += 5 * 60 * 1000;
+  assert.deepEqual(await store.observeVideoAvailability(['video-live'], []), { observed: 1, resolved: 1 });
+
+  const persisted = JSON.parse(await fs.readFile(path.join(directory, 'home-notification-intents.json'), 'utf8'));
+  assert.equal(persisted.records[staged.id].status, 'resolved');
+  assert.equal(persisted.records[staged.id].delivery, 'suppressed');
+  assert.equal(persisted.records[staged.id].suppressionReason, 'source-content-unavailable');
+});
+
+test('an expired pending prewarn resolves before visibility and leaves the barrier healthy', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tubepulse-prewarn-expiry-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let now = Date.parse('2026-12-16T10:30:00Z');
+  const store = new DurableNotificationIntentStore(directory, { now: () => now });
+  const [staged] = await store.stage([intent({
+    kind: 'prewarn',
+    contentIds: ['video-live'],
+    requireUnwatched: false,
+    dedupeVersion: 'prewarn:30',
+    payload: {
+      title: 'Upcoming',
+      data: { type: 'prewarn', prewarnMinutes: '30', scheduledFor: String(Date.parse('2026-12-16T11:00:00Z')) },
+      tag: 'prewarn-video-live',
+    },
+  })]);
+  now = Date.parse('2026-12-16T11:15:00Z');
+
+  const coordinator = new ProductionNotificationCoordinator({
+    ...barrierConfig, gatewayConvergenceRequired: false,
+  }, {
+    intentStore: store,
+    fetchImpl: async () => { throw new Error('an expired prewarn must not reach the feed barrier'); },
+    tokenProvider: async () => { throw new Error('an expired prewarn must not mint a token'); },
+    sender: async () => { throw new Error('an expired prewarn must not be sent'); },
+  });
+  const result = await coordinator.flush([], {});
+  assert.equal(result.barrier, 'passed');
+  assert.equal(result.reason, 'prewarn-expired');
+  assert.equal(result.prewarnExpired, 1);
+  assert.equal(result.suppressed, 1);
+  assert.equal((await store.summary()).pending, 0);
+
+  const persisted = JSON.parse(await fs.readFile(path.join(directory, 'home-notification-intents.json'), 'utf8'));
+  assert.equal(persisted.records[staged.id].status, 'resolved');
+  assert.equal(persisted.records[staged.id].delivery, 'suppressed');
+  assert.equal(persisted.records[staged.id].suppressionReason, 'prewarn-expired');
+});
+
 test('an available-source observation resets pending video disappearance confirmation', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'tubepulse-notification-source-reset-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -173,6 +240,49 @@ test('canonical reconciliation and production feed visibility precede exactly on
   assert.equal(result.sent, 1);
   assert.equal(result.deduplicated, 1);
   assert.equal(callbacks, 1);
+});
+
+test('prewarn feed validation requires the subscribed channel but not the truncated video row', async () => {
+  let feedChannels = [{ channelId: 'UC-synthetic', videos: [], posts: [] }];
+  let sends = 0;
+  const coordinator = new ProductionNotificationCoordinator({
+    ...barrierConfig, gatewayConvergenceRequired: false,
+  }, {
+    fetchImpl: async () => jsonResponse({ channels: feedChannels }),
+    tokenProvider: async () => 'token',
+    sender: async () => { sends++; return { sent: true, deadToken: false }; },
+    sleep: async () => {},
+  });
+  const prewarn = intent({
+    kind: 'prewarn',
+    contentIds: ['video-live-not-in-feed'],
+    requireUnwatched: false,
+    dedupeVersion: 'prewarn:30',
+    payload: {
+      title: 'Upcoming',
+      data: { type: 'prewarn', prewarnMinutes: '30', scheduledFor: String(Date.now() + 60 * 60 * 1000) },
+      tag: 'prewarn-video-live-not-in-feed',
+    },
+  });
+
+  const visible = await coordinator.flush([prewarn], {});
+  assert.equal(visible.barrier, 'passed');
+  assert.equal(visible.sent, 1);
+  assert.equal(sends, 1);
+
+  feedChannels = [];
+  const missing = await coordinator.flush([intent({
+    ...prewarn,
+    dedupeVersion: 'prewarn:15',
+    payload: {
+      ...prewarn.payload,
+      data: { ...prewarn.payload.data, prewarnMinutes: '15' },
+    },
+  })], {});
+  assert.equal(missing.barrier, 'failed');
+  assert.equal(missing.reason, 'feed-not-visible');
+  assert.equal(missing.sent, 0);
+  assert.equal(sends, 1);
 });
 
 test('canonical production API visibility can gate FCM without a canary gateway', async () => {
