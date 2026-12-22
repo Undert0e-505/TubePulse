@@ -963,7 +963,7 @@ async function handleInternalActivityTouch(request, env) {
 
 // ─── POST /subscribe-channel ────────────────────────────────────────────
 
-const MAX_CHANNELS = 100;
+const MAX_CHANNELS = 120;
 
 async function handleSubscribeChannel(request, env, ctx) {
   const deviceId = getDeviceId(request);

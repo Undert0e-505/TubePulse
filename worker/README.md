@@ -8,7 +8,7 @@ The [self-host runtime](../self-host/README.md) executes these same source files
 
 `self-host/compose.authority.yaml` is the production successor to the earlier scheduler shadow. One local runtime/store combines signed all-device mutation execution and scheduled work, publishes exact changed-key journals through a SQLite Durable Object coordinator, and serves all authenticated feeds over Workers VPC while current. It performs no periodic full pull. D1 commits are atomic and content-hash guarded. The coordinator conservatively caps scheduler publication at 70,000 estimated rows/day and total coordinated D1 writes at 80,000 estimated rows/day, leaving a 10,000-row app reserve and 20,000 rows below the free allowance; deferred keys are coalesced and later drained by the existing publication path. App mutations no longer depend on cloud canonical read availability. Semantic `4xx`/`5xx` responses discard the buffered overlay and Home transport failures fail closed. A deferred canonical batch still blocks FCM: transient nags are discarded and regenerated from current unseen state, while unique durable alerts remain pending until their content is both canonical and still relevant. WebSub is acknowledged but suppressed while authority traffic owns detection. RSS0/1/2, posts, and aux deployments are retained but all five Cron Trigger lists are empty and their handlers require an explicit frozen-KV rollback latch.
 
-The current app-facing Worker deployment is version `9eeb8a15-dc31-4e79-b310-279ecd10de54`. Deployment authentication is intentionally external to the repository.
+The current app-facing Worker deployment is version `065a8d35-8327-43c5-9feb-96ea3baf2d12`. Deployment authentication is intentionally external to the repository.
 
 ---
 

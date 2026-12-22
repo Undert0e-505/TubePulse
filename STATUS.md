@@ -1,6 +1,6 @@
 # TubePulse - Project Status
 
-**Last updated:** 2026-11-23
+**Last updated:** 2026-12-22
 **Current repo branch:** `master`
 **Current app version in repo:** `4.5.0`
 **Android versionCode/versionName in repo:** `450` / `4.5.0`
@@ -58,7 +58,7 @@ The scheduled Worker deployments below are retained rollback/history assets. The
 | `tubepulse-posts` | Version `ed33187c-9c79-4fa7-b215-72194117feb6`; deployment retained, Cron Triggers disabled at the Home cutover. Home checks posts hourly. |
 | `tubepulse-aux` | Version `ea9347cf-67db-4a49-a8d6-7bd671cedd08`; deployment retained, Cron Triggers disabled at the Home cutover. Home runs aux each minute. |
 | `tubepulse-cron` | Retired no-op retained under its historical name with `crons = []`. |
-| `tubepulse-api` | Version `9eeb8a15-dc31-4e79-b310-279ecd10de54`; serves the unchanged app URL and the privacy-safe service-status route. Every authenticated feed uses the unified Home store over VPC while current, with D1 fallback; authenticated mutations are Home-first with deferred atomic D1 backup. See the production D1 cutover section for the currently verified deployment. |
+| `tubepulse-api` | Version `065a8d35-8327-43c5-9feb-96ea3baf2d12`; serves the unchanged app URL and the privacy-safe service-status route. Every authenticated feed uses the unified Home store over VPC while current, with D1 fallback; authenticated mutations are Home-first with deferred atomic D1 backup. See the production D1 cutover section for the currently verified deployment. |
 | `worker/archive/tubepulse-resolver` | Not deployed; archive remains reference-only. |
 
 The checked-in app version is `4.5.0` with Android `versionCode 450`. Worker deployment is separate from app APK release; the Android release uses the existing production Worker endpoint and notification service.

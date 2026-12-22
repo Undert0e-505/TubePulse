@@ -38,7 +38,7 @@ The previous architecture conflated these — the cron iterated all devices on e
 The architecture must handle, without rework:
 
 - 100 active devices
-- 100 channels per device maximum
+- 120 channels per device maximum
 - Total subscriptions in the low thousands
 - Daily KV operations within Cloudflare free tier under normal load
 - Headroom for peak loads (e.g. a major channel doing a coordinated drop watched by many users)
@@ -285,9 +285,9 @@ These numbers should be verified against the actual implementation. Add KV op co
 
 ### 5.6 Channel cap
 
-100 channels per device, enforced in the API layer at /subscribe-channel. Reject with 400 if the device's channel count is already at 100.
+120 channels per device, enforced in the API layer at /subscribe-channel. Reject with 400 if the device's channel count is already at 120.
 
-This is a soft cap — if the requirement changes, raising it requires no schema change, only an API constant.
+This is a soft cap with no schema dependency. Keep the authoritative API constant and the app's backup/import validation limit aligned when changing it.
 
 ---
 
@@ -441,7 +441,7 @@ Response: `{ ok: true, alreadySubscribed: false, channel: { ... } }`
 
 Logic:
 1. Read `device:{deviceId}:channels`
-2. If already at 100 channels, reject with 400
+2. If already at 120 channels, reject with 400
 3. Add channelId; write back
 4. Read `channel:{channelId}:subscribers`; add deviceId; write back
 5. If `channel:{channelId}:meta` doesn't exist, run bootstrap (fetch RSS, write meta + recent)

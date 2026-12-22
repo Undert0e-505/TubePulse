@@ -1,6 +1,6 @@
 const FORMAT = 'tubepulse-backup';
 export const CHANNEL_TRANSFER_SCHEMA_VERSION = 1;
-export const CHANNEL_TRANSFER_MAX_CHANNELS = 100;
+export const CHANNEL_TRANSFER_MAX_CHANNELS = 120;
 export const CHANNEL_TRANSFER_MAX_BYTES = 512 * 1024;
 
 const GLOBAL_SETTING_KEYS = Object.freeze([

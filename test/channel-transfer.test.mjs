@@ -94,7 +94,7 @@ test('parser rejects malformed, unsupported, empty and oversized imports', () =>
     { length: CHANNEL_TRANSFER_MAX_CHANNELS + 1 },
     (_, index) => `@Channel${index}`,
   ).join('\n');
-  assert.throws(() => parseChannelTransfer(tooManyChannels), /at most 100/);
+  assert.throws(() => parseChannelTransfer(tooManyChannels), /at most 120/);
 });
 
 test('serialization is deterministic for fixed input and planning a cancelled import is a no-op', () => {
